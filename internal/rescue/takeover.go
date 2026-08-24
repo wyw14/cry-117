@@ -36,7 +36,7 @@ func (t *Takeover) Acquire(rescueID model.RescueID) (line.Lease, error) {
 		return line.Lease{}, err
 	}
 	if err := t.winch.Start(rescueID); err != nil {
-		_, restoreErr := t.owners.Abandon("rescue winch start failed")
+		_, restoreErr := t.owners.RestoreSafe("rescue winch start failed")
 		releaseErr := t.leases.Release(model.OwnerRescue, lease.Token)
 		if restoreErr != nil || releaseErr != nil {
 			return line.Lease{}, fmt.Errorf("winch start: %v; owner restore: %v; lease release: %v", err, restoreErr, releaseErr)
