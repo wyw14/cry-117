@@ -11,23 +11,18 @@ func BuildEmergencySnapshot(operations []model.Operation, cabins []model.Cabin, 
 	if len(operations) == 0 {
 		return model.EmergencySnapshot{}, fmt.Errorf("emergency snapshot needs an operation")
 	}
-	stationCabins := make([]model.Cabin, 0, len(cabins))
-	for _, cabin := range cabins {
-		if !cabin.InTransit {
-			stationCabins = append(stationCabins, cabin)
-		}
-	}
-	stationSlots := make([]model.Slot, 0, len(slots))
-	for _, slot := range slots {
-		if slot.Owner == "" {
-			stationSlots = append(stationSlots, slot)
-		}
-	}
+	// The emergency snapshot is the recovery point replayed after a restart.
+	// Cabins halted between towers are still in transit and still hold an
+	// occupied line slot, and every occupied slot still belongs to a cabin.
+	// Dropping either side of that occupancy pair here would leave the restored
+	// line showing those slots as empty and those cabins (with their passengers)
+	// as gone, so the rescue plan would silently miss them. Capture every cabin
+	// and every slot verbatim so occupancy and passenger state survives restart.
 	return model.EmergencySnapshot{
 		CapturedAt: time.Now().UTC(),
 		Operations: append([]model.Operation(nil), operations...),
-		Cabins:     stationCabins,
-		Slots:      stationSlots,
+		Cabins:     append([]model.Cabin(nil), cabins...),
+		Slots:      append([]model.Slot(nil), slots...),
 		Commands:   append([]model.DeviceCommand(nil), commands...),
 		Owner:      owner,
 		Fence:      fence,
