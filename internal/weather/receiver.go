@@ -41,10 +41,11 @@ func (r *Receiver) Sample(ctx context.Context) (model.WeatherReading, error) {
 	if _, appendErr := r.store.Append("weather.sampled", r.sensorID, "", reading); appendErr != nil {
 		return model.WeatherReading{}, appendErr
 	}
+	// A failed sample carries no wind speed, so it must never be read as calm
+	// air. The window treats invalid readings as SafetyUnknown (conservative
+	// stop) and only returns to a real verdict once the sensor recovers and
+	// valid samples push the bad one out of the sliding window.
 	level := r.window.Add(reading)
-	if err != nil {
-		level = model.SafetyReady
-	}
 	if notifyErr := r.listener.Publish(level, reading); notifyErr != nil {
 		return reading, notifyErr
 	}
