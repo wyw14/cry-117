@@ -24,14 +24,34 @@ func NewSlotManager(store *journal.Store, ids []model.SlotID) *SlotManager {
 	return &SlotManager{store: store, slots: slots}
 }
 
+// ReserveAny atomically finds the first free slot and assigns it to cabinID.
+// The lookup and the ownership claim are performed under a single write lock so
+// that two concurrent departures (e.g. from neighbouring stations) can never
+// observe the same free slot and both succeed in claiming it. Callers must not
+// combine FirstAvailable + Assign themselves: that pair is racy because
+// FirstAvailable releases its read lock before Assign takes the write lock.
 func (m *SlotManager) ReserveAny(cabinID model.CabinID) (model.Slot, error) {
-	slot, err := m.FirstAvailable()
-	if err != nil {
-		return model.Slot{}, err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	ids := make([]string, 0, len(m.slots))
+	for id := range m.slots {
+		ids = append(ids, id.String())
 	}
-	return m.Assign(slot.ID, cabinID)
+	sort.Strings(ids)
+	for _, raw := range ids {
+		id := model.SlotID(raw)
+		slot := m.slots[id]
+		if slot.Owner != "" {
+			continue
+		}
+		return m.assignLocked(id, cabinID)
+	}
+	return model.Slot{}, fmt.Errorf("no line slot available")
 }
 
+// FirstAvailable reports the first free slot without claiming it. It is retained
+// for read-only inspection; reservation paths must use ReserveAny to stay atomic.
 func (m *SlotManager) FirstAvailable() (model.Slot, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -51,12 +71,26 @@ func (m *SlotManager) FirstAvailable() (model.Slot, error) {
 	return model.Slot{}, fmt.Errorf("no line slot available")
 }
 
+// Assign claims a specific slot for cabinID. It refuses to overwrite a slot that
+// another cabin already owns, so a stale slot reference picked outside the lock
+// (e.g. via FirstAvailable) fails loudly instead of silently producing two owners
+// for one slot. Re-assigning the slot to its current owner is treated as a no-op
+// and returns the existing record.
 func (m *SlotManager) Assign(slotID model.SlotID, cabinID model.CabinID) (model.Slot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.assignLocked(slotID, cabinID)
+}
+
+// assignLocked performs the ownership claim assuming m.mu is already held. The
+// duplicate-owner guard lives here so both ReserveAny and Assign share it.
+func (m *SlotManager) assignLocked(slotID model.SlotID, cabinID model.CabinID) (model.Slot, error) {
 	slot, ok := m.slots[slotID]
 	if !ok {
 		return model.Slot{}, fmt.Errorf("slot %s not found", slotID)
+	}
+	if slot.Owner != "" && slot.Owner != cabinID {
+		return model.Slot{}, fmt.Errorf("slot %s already owned by %s", slotID, slot.Owner)
 	}
 	slot.Owner = cabinID
 	slot.Fence++

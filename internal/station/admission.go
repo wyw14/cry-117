@@ -29,11 +29,12 @@ func (a *Admission) Admit(cabinID model.CabinID, at time.Time) (model.Cabin, mod
 	if _, err := a.grip.Authorize(cabinID, at); err != nil {
 		return model.Cabin{}, model.Slot{}, err
 	}
-	slot, err := a.slots.FirstAvailable()
-	if err == nil {
-		time.Sleep(50 * time.Millisecond)
-		slot, err = a.slots.Assign(slot.ID, cabinID)
-	}
+	// ReserveAny finds a free slot and claims it atomically under a single
+	// write lock. The previous FirstAvailable -> Sleep -> Assign sequence was a
+	// TOCTOU race: two neighbouring stations could both observe the central
+	// segment free and then both succeed in claiming it, producing two owners
+	// for one slot and triggering the emergency brake.
+	slot, err := a.slots.ReserveAny(cabinID)
 	if err != nil {
 		return model.Cabin{}, model.Slot{}, err
 	}
